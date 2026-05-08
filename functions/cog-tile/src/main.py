@@ -11,7 +11,7 @@ import os
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from rio_tiler.io import COGReader
@@ -91,8 +91,11 @@ def metadata():
 
 
 @app.get("/tilejson.json")
-def tilejson(host: str = "localhost", port: int = 8080):
+def tilejson(request: Request):
     try:
+        # Derive base URL from the incoming request so tiles URLs work
+        # correctly whether accessed via localhost, Knative, or Cloudflare.
+        base_url = str(request.base_url).rstrip("/")
         with COGReader(COG_PATH) as cog:
             bounds = cog.bounds
             return JSONResponse({
@@ -103,7 +106,7 @@ def tilejson(host: str = "localhost", port: int = 8080):
                 "attribution": "",
                 "scheme": "xyz",
                 "tiles": [
-                    f"http://{host}:{port}/tiles/{{z}}/{{x}}/{{y}}.{TILE_FORMAT.lower()}"
+                    f"{base_url}/tiles/{{z}}/{{x}}/{{y}}.{TILE_FORMAT.lower()}"
                 ],
                 "minzoom": cog.minzoom,
                 "maxzoom": cog.maxzoom,
