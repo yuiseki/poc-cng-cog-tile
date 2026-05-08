@@ -1,0 +1,42 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: cog-tile
+  namespace: knative-pool
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "0"
+        autoscaling.knative.dev/max-scale: "3"
+        autoscaling.knative.dev/target: "5"
+        # COG tile reads involve remote HTTP range requests (vsicurl).
+        # Allow generous timeout for cold-start + first remote read.
+        autoscaling.knative.dev/scale-down-delay: "60s"
+    spec:
+      containerConcurrency: 5
+      timeoutSeconds: 120
+      containers:
+        - image: cog-tile:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: HOST
+              value: "0.0.0.0"
+            # Abidjan Mosaic (OpenAerialMap, CC BY-NC 4.0)
+            # Same COG used in UNopenGIS/7 Issue #893 — served directly
+            # without GoogleMapsCompatible preprocessing.
+            - name: COG_PATH
+              value: "/vsicurl/https://oin-hotosm-temp.s3.amazonaws.com/5ea338e5c70abb0005869e8e/0/5ea338e5c70abb0005869e8f.tif"
+            - name: TILE_FORMAT
+              value: "PNG"
+            - name: TILE_SIZE
+              value: "512"
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "2"
+              memory: "1Gi"

@@ -5,3 +5,4 @@ data/*.geotiff
 __pycache__/
 *.pyc
 .env
+*.tar
