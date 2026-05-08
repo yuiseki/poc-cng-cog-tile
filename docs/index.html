@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>cog-tile viewer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link
+      href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      #map {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 100%;
+      }
+      .panel {
+        position: absolute;
+        z-index: 1;
+        background: rgba(255, 255, 255, 0.92);
+        padding: 10px 14px;
+        border-radius: 6px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        font-size: 13px;
+      }
+      #info {
+        top: 10px;
+        left: 10px;
+        max-width: 340px;
+      }
+      #info h1 {
+        margin: 0 0 6px 0;
+        font-size: 14px;
+      }
+      #info code {
+        background: #eee;
+        padding: 1px 4px;
+        border-radius: 3px;
+        font-size: 11px;
+        word-break: break-all;
+      }
+      #info dl {
+        margin: 6px 0 0 0;
+      }
+      #info dt {
+        font-weight: 600;
+        margin-top: 4px;
+        color: #555;
+      }
+      #info dd {
+        margin: 0 0 2px 0;
+      }
+      #controls {
+        top: 10px;
+        right: 50px;
+        font-size: 12px;
+        min-width: 200px;
+      }
+      #controls label {
+        display: block;
+        margin: 4px 0;
+      }
+      #controls input[type="range"] {
+        vertical-align: middle;
+        width: 130px;
+      }
+      #controls .value {
+        display: inline-block;
+        min-width: 30px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      #status {
+        bottom: 30px;
+        left: 10px;
+        font-size: 11px;
+        color: #444;
+        max-width: 260px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <div id="info" class="panel">
+      <h1>cog-tile</h1>
+      <dl id="meta">
+        <dt>server</dt>
+        <dd><code id="server-url"></code></dd>
+        <dt>COG</dt>
+        <dd><code id="cog-path" style="font-size:10px"></code></dd>
+        <dt>CRS</dt>
+        <dd id="cog-crs">loading…</dd>
+        <dt>zoom range</dt>
+        <dd id="cog-zoom">loading…</dd>
+        <dt>format</dt>
+        <dd id="cog-format">loading…</dd>
+      </dl>
+      <p style="margin: 8px 0 0 0; color: #666; font-size: 11px">
+        drag / pinch to navigate · use slider to adjust opacity<br />
+        <a href="https://github.com/UNopenGIS/7/issues/893" target="_blank"
+          style="color: #0969da">UNopenGIS/7 #893</a>:
+        FaaS replaces Martin for COG tile serving
+      </p>
+    </div>
+
+    <div id="controls" class="panel">
+      <label>
+        opacity
+        <input type="range" id="opacity" min="0" max="100" value="90" />
+        <span class="value"><span id="opacity-value">90</span>%</span>
+      </label>
+    </div>
+
+    <div id="status" class="panel">
+      <span id="status-text">initializing…</span>
+    </div>
+
+    <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      // Default: Knative ksvc on yuisekin-z (via Cloudflare Tunnel or local DNS).
+      // Override via ?server=http://localhost:8080 for local dev.
+      const tileServer = (
+        params.get("server") || "https://cog-tile.yuiseki.com"
+      ).replace(/\/+$/, "");
+
+      document.getElementById("server-url").textContent = tileServer;
+
+      function setStatus(text) {
+        document.getElementById("status-text").textContent = text;
+      }
+
+      // Fetch COG metadata from the server and populate info panel.
+      async function loadMetadata() {
+        try {
+          const res = await fetch(`${tileServer}/metadata`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const m = await res.json();
+          document.getElementById("cog-path").textContent = m.cog || "?";
+          const epsg = (m.crs || "").split("/").pop();
+          document.getElementById("cog-crs").textContent =
+            epsg ? `EPSG:${epsg}` : m.crs || "?";
+          document.getElementById("cog-zoom").textContent =
+            `z${m.minzoom} – z${m.maxzoom}`;
+          document.getElementById("cog-format").textContent =
+            `${m.dtype || "?"} · ${(m.colorinterp || []).join("/") || "?"}`;
+          return m;
+        } catch (e) {
+          setStatus(`metadata error: ${e.message}`);
+          return null;
+        }
+      }
+
+      // Fetch TileJSON to get official bounds and zoom for the source.
+      async function loadTileJSON() {
+        try {
+          const res = await fetch(`${tileServer}/tilejson.json`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return await res.json();
+        } catch (e) {
+          setStatus(`tilejson error: ${e.message}`);
+          return null;
+        }
+      }
+
+      // Abidjan center (default for the Abidjan Mosaic COG)
+      const DEFAULT_CENTER = [-3.98, 5.35];
+      const DEFAULT_ZOOM = 13;
+
+      const map = new maplibregl.Map({
+        container: "map",
+        style: "https://tile.yuiseki.net/styles/osm-bright/style.json",
+        center: DEFAULT_CENTER,
+        zoom: DEFAULT_ZOOM,
+        hash: true,
+      });
+      map.addControl(
+        new maplibregl.NavigationControl({ visualizePitch: true }),
+        "top-right",
+      );
+      map.addControl(new maplibregl.ScaleControl(), "bottom-left");
+
+      map.on("load", async () => {
+        setStatus("loading COG metadata…");
+
+        const [meta, tilejson] = await Promise.all([
+          loadMetadata(),
+          loadTileJSON(),
+        ]);
+
+        if (!tilejson) {
+          setStatus("failed to load TileJSON — is the server running?");
+          return;
+        }
+
+        const tiles = tilejson.tiles || [
+          `${tileServer}/tiles/{z}/{x}/{y}.png`,
+        ];
+        const minzoom = tilejson.minzoom ?? 10;
+        const maxzoom = tilejson.maxzoom ?? 19;
+        const bounds = tilejson.bounds; // [left, bottom, right, top] in source CRS
+
+        map.addSource("cog", {
+          type: "raster",
+          tiles: tiles,
+          tileSize: tilejson.tileSize || 512,
+          minzoom,
+          maxzoom,
+          attribution:
+            "Maxar 2019 Abidjan Mosaic · OpenAerialMap · CC BY-NC 4.0",
+        });
+
+        map.addLayer({
+          id: "cog-raster",
+          type: "raster",
+          source: "cog",
+          paint: {
+            "raster-opacity": 0.9,
+            "raster-fade-duration": 0,
+          },
+        });
+
+        setStatus(`serving ${tiles[0].replace(tileServer, "")}`);
+
+        // Fit map to COG bounds if metadata has valid WGS84 bounds.
+        // The Abidjan COG is in EPSG:32630 so TileJSON bounds will be
+        // in that CRS — center on Abidjan instead.
+        if (meta && !window.location.hash) {
+          map.flyTo({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM });
+        }
+
+        wireOpacityControl();
+      });
+
+      function wireOpacityControl() {
+        const slider = document.getElementById("opacity");
+        const label = document.getElementById("opacity-value");
+        slider.addEventListener("input", (e) => {
+          const v = parseFloat(e.target.value) / 100;
+          label.textContent = e.target.value;
+          map.setPaintProperty("cog-raster", "raster-opacity", v);
+        });
+      }
+    </script>
+  </body>
+</html>
