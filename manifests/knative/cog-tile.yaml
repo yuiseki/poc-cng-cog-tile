@@ -1,0 +1,39 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: cog-tile
+  namespace: default
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "3"
+    spec:
+      containers:
+        - image: NODE_IP:5000/cog-tile:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: COG_PATH
+              value: /data/abidjan.tif
+            - name: TILE_FORMAT
+              value: PNG
+            - name: TILE_SIZE
+              value: "512"
+          volumeMounts:
+            - name: cog-data
+              mountPath: /data
+              readOnly: true
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+      volumes:
+        - name: cog-data
+          hostPath:
+            path: /data/cog
+            type: Directory

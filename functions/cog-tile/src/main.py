@@ -1,0 +1,134 @@
+"""
+cog-tile: COG XYZ tile server as a Knative function
+
+Mission: If we have FaaS, do we need Martin?
+Martin's experimental COG support requires a strictly structured
+GoogleMapsCompatible COG. This function serves XYZ tiles directly
+from any valid COG using rio-tiler, with no special preprocessing.
+"""
+
+import os
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import JSONResponse
+from rio_tiler.io import COGReader
+from rio_tiler.errors import TileOutsideBounds
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+COG_PATH = os.environ.get("COG_PATH", "/data/sample.tif")
+TILE_FORMAT = os.environ.get("TILE_FORMAT", "PNG")  # PNG or WEBP
+TILE_SIZE = int(os.environ.get("TILE_SIZE", "512"))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("cog-tile starting up")
+    logger.info("COG_PATH: %s", COG_PATH)
+    logger.info("TILE_FORMAT: %s", TILE_FORMAT)
+    logger.info("TILE_SIZE: %s", TILE_SIZE)
+
+    # Validate COG is readable on startup
+    try:
+        with COGReader(COG_PATH) as cog:
+            info = cog.info()
+            logger.info("COG info: bounds=%s minzoom=%s maxzoom=%s",
+                        info.bounds, info.minzoom, info.maxzoom)
+    except Exception as e:
+        logger.warning("COG validation warning: %s", e)
+
+    yield
+    logger.info("cog-tile shutting down")
+
+
+app = FastAPI(lifespan=lifespan)
+
+MEDIA_TYPES = {
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+    "JPEG": "image/jpeg",
+}
+
+
+@app.get("/")
+def root():
+    return {"service": "cog-tile", "cog": COG_PATH}
+
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/metadata")
+def metadata():
+    try:
+        with COGReader(COG_PATH) as cog:
+            info = cog.info()
+            return {
+                "cog": COG_PATH,
+                "bounds": info.bounds,
+                "crs": str(info.crs),
+                "minzoom": info.minzoom,
+                "maxzoom": info.maxzoom,
+                "dtype": info.dtype,
+                "nodata_type": info.nodata_type,
+                "colorinterp": info.colorinterp,
+                "band_descriptions": info.band_descriptions,
+            }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/tilejson.json")
+def tilejson(host: str = "localhost", port: int = 8080):
+    try:
+        with COGReader(COG_PATH) as cog:
+            info = cog.info()
+            bounds = info.bounds
+            return JSONResponse({
+                "tilejson": "2.2.0",
+                "name": os.path.basename(COG_PATH),
+                "description": "COG tile served by cog-tile FaaS",
+                "version": "1.0.0",
+                "attribution": "",
+                "scheme": "xyz",
+                "tiles": [
+                    f"http://{host}:{port}/tiles/{{z}}/{{x}}/{{y}}.{TILE_FORMAT.lower()}"
+                ],
+                "minzoom": info.minzoom,
+                "maxzoom": info.maxzoom,
+                "bounds": [bounds.left, bounds.bottom, bounds.right, bounds.top],
+                "format": TILE_FORMAT.lower(),
+                "tileSize": TILE_SIZE,
+            })
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/tiles/{z}/{x}/{y}.{fmt}")
+def get_tile(z: int, x: int, y: int, fmt: str = "png"):
+    fmt_upper = fmt.upper()
+    media_type = MEDIA_TYPES.get(fmt_upper, "image/png")
+
+    try:
+        with COGReader(COG_PATH) as cog:
+            img = cog.tile(x, y, z, tilesize=TILE_SIZE)
+            data = img.render(img_format=fmt_upper)
+            return Response(
+                content=data,
+                media_type=media_type,
+                headers={
+                    "Cache-Control": "public, max-age=86400",
+                    "X-Tile": f"{z}/{x}/{y}",
+                    "X-COG": os.path.basename(COG_PATH),
+                },
+            )
+    except TileOutsideBounds:
+        raise HTTPException(status_code=404, detail=f"Tile {z}/{x}/{y} is outside COG bounds")
+    except Exception as e:
+        logger.error("Tile error %s/%s/%s: %s", z, x, y, e)
+        raise HTTPException(status_code=500, detail=str(e))

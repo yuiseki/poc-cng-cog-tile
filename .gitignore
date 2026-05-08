@@ -1,0 +1,7 @@
+data/*.tif
+data/*.tiff
+data/*.geotiff
+!data/.gitkeep
+__pycache__/
+*.pyc
+.env

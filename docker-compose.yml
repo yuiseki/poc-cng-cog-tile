@@ -1,0 +1,12 @@
+services:
+  cog-tile:
+    build:
+      context: ./functions/cog-tile
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data:ro
+    environment:
+      COG_PATH: /data/abidjan.tif
+      TILE_FORMAT: PNG
+      TILE_SIZE: 512
