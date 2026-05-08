@@ -14,8 +14,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import rasterio
 from rio_tiler.io import COGReader
 from rio_tiler.errors import TileOutsideBounds
+from rasterio.warp import transform_bounds
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -96,8 +98,18 @@ def tilejson(request: Request):
         # Derive base URL from the incoming request so tiles URLs work
         # correctly whether accessed via localhost, Knative, or Cloudflare.
         base_url = str(request.base_url).rstrip("/")
+        # TileJSON requires WGS84 bounds. Open with rasterio directly to get
+        # the native CRS and convert to EPSG:4326 via transform_bounds.
+        with rasterio.open(COG_PATH) as ds:
+            src_bounds = ds.bounds  # BoundingBox namedtuple (.left/.bottom/.right/.top)
+            left, bottom, right, top = transform_bounds(
+                ds.crs, "EPSG:4326",
+                src_bounds.left, src_bounds.bottom, src_bounds.right, src_bounds.top
+            )
+        wgs84_bounds = [left, bottom, right, top]
+        center_lon = (left + right) / 2
+        center_lat = (bottom + top) / 2
         with COGReader(COG_PATH) as cog:
-            bounds = cog.bounds
             return JSONResponse({
                 "tilejson": "2.2.0",
                 "name": os.path.basename(COG_PATH),
@@ -110,7 +122,8 @@ def tilejson(request: Request):
                 ],
                 "minzoom": cog.minzoom,
                 "maxzoom": cog.maxzoom,
-                "bounds": list(bounds) if isinstance(bounds, (list, tuple)) else [bounds.left, bounds.bottom, bounds.right, bounds.top],
+                "bounds": wgs84_bounds,
+                "center": [center_lon, center_lat, cog.minzoom],
                 "format": TILE_FORMAT.lower(),
                 "tileSize": TILE_SIZE,
             })

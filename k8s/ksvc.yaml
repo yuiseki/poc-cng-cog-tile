@@ -17,7 +17,7 @@ spec:
       containerConcurrency: 5
       timeoutSeconds: 120
       containers:
-        - image: cog-tile:0.1.0
+        - image: cog-tile:0.1.4
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
