@@ -34,9 +34,8 @@ async def lifespan(app: FastAPI):
     # Validate COG is readable on startup
     try:
         with COGReader(COG_PATH) as cog:
-            info = cog.info()
             logger.info("COG info: bounds=%s minzoom=%s maxzoom=%s",
-                        info.bounds, info.minzoom, info.maxzoom)
+                        cog.bounds, cog.minzoom, cog.maxzoom)
     except Exception as e:
         logger.warning("COG validation warning: %s", e)
 
@@ -70,10 +69,10 @@ def metadata():
             info = cog.info()
             return {
                 "cog": COG_PATH,
-                "bounds": info.bounds,
+                "bounds": list(cog.bounds) if isinstance(cog.bounds, (list, tuple)) else [cog.bounds.left, cog.bounds.bottom, cog.bounds.right, cog.bounds.top],
                 "crs": str(info.crs),
-                "minzoom": info.minzoom,
-                "maxzoom": info.maxzoom,
+                "minzoom": cog.minzoom,
+                "maxzoom": cog.maxzoom,
                 "dtype": info.dtype,
                 "nodata_type": info.nodata_type,
                 "colorinterp": info.colorinterp,
@@ -87,8 +86,7 @@ def metadata():
 def tilejson(host: str = "localhost", port: int = 8080):
     try:
         with COGReader(COG_PATH) as cog:
-            info = cog.info()
-            bounds = info.bounds
+            bounds = cog.bounds
             return JSONResponse({
                 "tilejson": "2.2.0",
                 "name": os.path.basename(COG_PATH),
@@ -99,9 +97,9 @@ def tilejson(host: str = "localhost", port: int = 8080):
                 "tiles": [
                     f"http://{host}:{port}/tiles/{{z}}/{{x}}/{{y}}.{TILE_FORMAT.lower()}"
                 ],
-                "minzoom": info.minzoom,
-                "maxzoom": info.maxzoom,
-                "bounds": [bounds.left, bounds.bottom, bounds.right, bounds.top],
+                "minzoom": cog.minzoom,
+                "maxzoom": cog.maxzoom,
+                "bounds": list(bounds) if isinstance(bounds, (list, tuple)) else [bounds.left, bounds.bottom, bounds.right, bounds.top],
                 "format": TILE_FORMAT.lower(),
                 "tileSize": TILE_SIZE,
             })
